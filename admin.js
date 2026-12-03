@@ -19,18 +19,18 @@
   const OPS_ROLES = ['super_admin', 'admin', 'manager'];
   // Pagini vizibile pe rol (administratorii le văd pe toate). Permisiunile reale sunt impuse și pe server (RLS).
   const PAGES = {
-    manager: ['dashboard', 'vehicles', 'trips', 'documents', 'service', 'finance', 'alerts', 'tasks', 'defects', 'fuel', 'drivers', 'checks', 'driverdocs', 'chat', 'messages', 'map', 'security'],
+    manager: ['dashboard', 'vehicles', 'trips', 'documents', 'service', 'finance', 'alerts', 'tasks', 'defects', 'fuel', 'kmlog', 'drivers', 'checks', 'driverdocs', 'chat', 'messages', 'map', 'security'],
     accountant: ['dashboard', 'finance', 'fuel', 'service', 'documents', 'driverdocs', 'vehicles', 'chat', 'messages', 'security'],
     mechanic: ['dashboard', 'service', 'defects', 'checks', 'vehicles', 'documents', 'alerts', 'chat', 'messages', 'security']
   };
   // Cine poate modifica date pe fiecare pagină (ceilalți văd doar)
   const PAGE_WRITE = {
     vehicles: OPS_ROLES, trips: OPS_ROLES, tasks: OPS_ROLES, drivers: OPS_ROLES, documents: OPS_ROLES, fuel: OPS_ROLES,
-    service: [...OPS_ROLES, 'mechanic'], defects: [...OPS_ROLES, 'mechanic'], finance: ['super_admin', 'admin', 'accountant']
+    kmlog: ['super_admin', 'admin'], service: [...OPS_ROLES, 'mechanic'], defects: [...OPS_ROLES, 'mechanic'], finance: ['super_admin', 'admin', 'accountant']
   };
   const WRITE_SEL = '[data-add],[data-edit],[data-del],[data-tadd],[data-tedit],[data-tdel],[data-tstatus],[data-dstatus],[data-ddel],[data-fdel],' +
     '[data-hadd],[data-hedit],[data-hdel],[data-hend],[data-dadd],[data-dedit],[data-ddel2],[data-tadd2],[data-tedit2],[data-tcancel],[data-tdel2],' +
-    '[data-fadd],[data-fedit],[data-fdel3],[data-jadd],[data-jdone],[data-jedit],[data-jdel]';
+    '[data-fadd],[data-fedit],[data-fdel3],[data-jadd],[data-jdone],[data-jedit],[data-jdel],[data-kedit],[data-kdel]';
 
   const LEVEL = { red: 0, yellow: 1, green: 2, none: 3 };
   const DOT = { red: 'bg-signal-red', yellow: 'bg-signal-yellow', green: 'bg-signal-green', none: 'bg-slate-300' };
@@ -123,6 +123,7 @@
     security: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0114 0M16 4.5a3.5 3.5 0 010 7M22 20a7 7 0 00-4-6"/>',
     audit: '<path d="M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1z"/><path d="M8 6H6a2 2 0 00-2 2v11a2 2 0 002 2h12a2 2 0 002-2V8a2 2 0 00-2-2h-2M8 12h8M8 16h5"/>',
+    kmlog: '<path d="M4 18a8 8 0 1116 0"/><path d="M12 18l4-6"/>',
     euro: '<path d="M18 6a7 7 0 100 12M4 10h9M4 14h9"/>',
     finance: '<path d="M18 6a7 7 0 100 12M4 10h9M4 14h9"/>',
     service: '<path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.3-.7-.7-2.3z"/>',
@@ -143,6 +144,7 @@
     ['tasks', 'Task-uri', 'Task-uri'],
     ['defects', 'Defecțiuni', 'Defecțiuni'],
     ['fuel', 'Combustibil', 'Combustibil'],
+    ['kmlog', 'Kilometraj zilnic', 'Km zilnic'],
     ['drivers', 'Istoric șoferi', 'Șoferi'],
     ['checks', 'Verificări vehicule', 'Verificări'],
     ['driverdocs', 'Documente șoferi', 'CMR'],
@@ -218,6 +220,7 @@
     let docVehicle = '', docsError = '', tripsError = '', tripFilter = '';
     let finRange = 'month', finVehicle = '', finError = '', svcFilter = 'planned';
     let alertLevel = '', vehQuery = '', vehLevel = '', defFilter = '', taskDriver = '';
+    let kmFrom = null, kmTo = '', kmDriver = '', kmVeh = '', kmSort = { key: 'work_date', dir: 'desc' };
     let loading = true;
     let loadError = '';
 
@@ -306,6 +309,7 @@
       else if (view === 'security') paintSecurity();
       else if (view === 'users') paintUsers();
       else if (view === 'audit') paintAudit();
+      else if (view === 'kmlog') paintKmLog();
       else if (view === 'checks') paintChecks();
       else if (view === 'driverdocs') paintDriverDocs();
       else if (view === 'messages') chatCleanup = window.Messages.mount($view, { sb, profile });
@@ -1430,6 +1434,150 @@
       });
     }
 
+    // ----- Kilometraj zilnic (de la șoferi) -----
+    async function paintKmLog() {
+      if (kmFrom === null) kmFrom = ymd(new Date(Date.now() - 30 * 86400000));
+      const head = '<h1 class="text-2xl font-semibold text-navy-900">Kilometraj zilnic</h1>';
+      $view.innerHTML = head + '<p class="mt-4 text-muted">Se încarcă…</p>';
+      const { data, error } = await sb.from('daily_km').select('*').order('work_date', { ascending: false }).limit(5000);
+      if (view !== 'kmlog') return;
+      if (error) { $view.innerHTML = needMigration('Kilometraj zilnic', '008_daily_km.sql', error.message); return; }
+      const all = data || [];
+      const driverList = people.filter((p) => p.role === 'employee' || all.some((r) => r.user_id === p.id));
+      const dayOf = (r) => new Date(r.work_date + 'T00:00:00').toLocaleDateString('ro-RO', { weekday: 'long' });
+      const tm = (iso) => (iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '–');
+
+      const get = {
+        work_date: (r) => r.work_date, weekday: (r) => r.work_date,
+        driver: (r) => emailOf(r.user_id), vehicle: (r) => plateOf(r.vehicle_id),
+        start_km: (r) => r.start_km, end_km: (r) => (r.end_km == null ? -1 : r.end_km), distance: (r) => (r.distance_km == null ? -1 : r.distance_km),
+        start_at: (r) => r.start_at || '', end_at: (r) => r.end_at || ''
+      };
+      const rows = all.filter((r) => (!kmFrom || r.work_date >= kmFrom) && (!kmTo || r.work_date <= kmTo) && (!kmDriver || r.user_id === kmDriver) && (!kmVeh || r.vehicle_id === kmVeh));
+      const g = get[kmSort.key] || get.work_date;
+      rows.sort((x, y) => {
+        const a1 = g(x), b1 = g(y);
+        const c = a1 < b1 ? -1 : a1 > b1 ? 1 : (x.work_date < y.work_date ? 1 : -1);
+        return kmSort.dir === 'asc' ? c : -c;
+      });
+
+      const closed = rows.filter((r) => r.distance_km != null);
+      const totalKm = closed.reduce((s, r) => s + r.distance_km, 0);
+      const openCount = rows.length - closed.length;
+      const cols = [['work_date', 'Data'], ['weekday', 'Ziua'], ['driver', 'Șofer'], ['vehicle', 'Vehicul'], ['start_km', 'Km dimineață'], ['end_km', 'Km seară'], ['distance', 'Parcurși'], ['start_at', 'Început'], ['end_at', 'Sfârșit']];
+      const tile = (label, value) => `<div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-4"><div class="text-xl font-semibold text-ink">${value}</div><div class="text-sm text-muted">${label}</div></div>`;
+
+      $view.innerHTML = head + `
+        <p class="text-muted">Kilometrajul de dimineață și de seară introdus de șoferi. Apasă pe titlul unei coloane ca să sortezi.</p>
+
+        <div class="mt-5 flex flex-wrap items-end gap-3 text-sm">
+          <label class="block"><span class="block text-xs text-muted mb-1">De la</span><input id="kmFrom" type="date" value="${esc(kmFrom || '')}" class="field rounded-lg border border-slate-300 px-3 py-2 bg-white"></label>
+          <label class="block"><span class="block text-xs text-muted mb-1">Până la</span><input id="kmTo" type="date" value="${esc(kmTo || '')}" class="field rounded-lg border border-slate-300 px-3 py-2 bg-white"></label>
+          <label class="block"><span class="block text-xs text-muted mb-1">Șofer</span>
+            <select id="kmDriver" class="field rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="">Toți șoferii</option>
+              ${driverList.map((p) => `<option value="${p.id}" ${kmDriver === p.id ? 'selected' : ''}>${esc(p.email)}</option>`).join('')}
+            </select></label>
+          <label class="block"><span class="block text-xs text-muted mb-1">Vehicul</span>
+            <select id="kmVeh" class="field rounded-lg border border-slate-300 px-3 py-2 bg-white">${vehicleOptions(kmVeh, true)}</select></label>
+          <button id="kmReset" class="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50">Resetează</button>
+          <button id="kmCsv" class="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50">Export Excel (CSV)</button>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
+          ${tile('Înregistrări', rows.length)}${tile('Total km parcurși', nf(totalKm) + ' km')}
+          ${tile('Medie pe tură', closed.length ? nf(Math.round(totalKm / closed.length)) + ' km' : '–')}${tile('Ture neînchise', openCount)}
+        </div>
+
+        <div class="mt-4 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-slate-50 text-left text-muted">
+              <tr>
+                ${cols.map(([k, l]) => `<th class="px-3 py-3 whitespace-nowrap"><button data-ksort="${k}" class="font-semibold hover:text-navy-900">${l}${kmSort.key === k ? (kmSort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}
+                <th class="px-3 py-3">Comentarii</th><th class="px-3 py-3"></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.length ? rows.map((r) => `
+                <tr class="border-t border-slate-100 align-top">
+                  <td class="px-3 py-2.5 whitespace-nowrap font-medium text-ink">${fmtDate(r.work_date)}</td>
+                  <td class="px-3 py-2.5 capitalize">${dayOf(r)}</td>
+                  <td class="px-3 py-2.5">${esc(emailOf(r.user_id))}</td>
+                  <td class="px-3 py-2.5 whitespace-nowrap">${esc(plateOf(r.vehicle_id))}</td>
+                  <td class="px-3 py-2.5 text-right">${nf(r.start_km)}</td>
+                  <td class="px-3 py-2.5 text-right">${r.end_km != null ? nf(r.end_km) : '–'}</td>
+                  <td class="px-3 py-2.5 text-right font-semibold">${r.distance_km != null ? nf(r.distance_km) + ' km' : '<span class="text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-signal-yellow whitespace-nowrap">Neînchis</span>'}</td>
+                  <td class="px-3 py-2.5 whitespace-nowrap text-muted">${tm(r.start_at)}</td>
+                  <td class="px-3 py-2.5 whitespace-nowrap text-muted">${tm(r.end_at)}</td>
+                  <td class="px-3 py-2.5 text-muted min-w-[12rem]">${esc([r.start_comment && 'Dim.: ' + r.start_comment, r.end_comment && 'Seara: ' + r.end_comment].filter(Boolean).join(' · '))}</td>
+                  <td class="px-3 py-2.5 whitespace-nowrap">
+                    <button data-kedit="${r.id}" class="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50">Corectează</button>
+                    <button data-kdel="${r.id}" class="px-2 py-1 rounded border border-red-200 text-signal-red hover:bg-red-50">Șterge</button>
+                  </td>
+                </tr>`).join('') : `<tr><td colspan="11" class="px-3 py-10 text-center text-muted">Nicio înregistrare în filtrul ales.</td></tr>`}
+            </tbody>
+          </table>
+        </div>`;
+
+      const refresh = () => paintKmLog();
+      $view.querySelector('#kmFrom').addEventListener('change', (e) => { kmFrom = e.target.value; refresh(); });
+      $view.querySelector('#kmTo').addEventListener('change', (e) => { kmTo = e.target.value; refresh(); });
+      $view.querySelector('#kmDriver').addEventListener('change', (e) => { kmDriver = e.target.value; refresh(); });
+      $view.querySelector('#kmVeh').addEventListener('change', (e) => { kmVeh = e.target.value; refresh(); });
+      $view.querySelector('#kmReset').addEventListener('click', () => { kmFrom = null; kmTo = ''; kmDriver = ''; kmVeh = ''; kmSort = { key: 'work_date', dir: 'desc' }; refresh(); });
+      $view.querySelectorAll('[data-ksort]').forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.ksort;
+        kmSort = { key: k, dir: kmSort.key === k && kmSort.dir === 'desc' ? 'asc' : 'desc' };
+        refresh();
+      }));
+
+      $view.querySelector('#kmCsv').addEventListener('click', () => {
+        const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+        const lines = ['Data;Ziua;Sofer;Vehicul;Km dimineata;Km seara;Km parcursi;Inceput;Sfarsit;Comentariu dimineata;Comentariu seara'].concat(rows.map((r) =>
+          [q(fmtDate(r.work_date)), q(dayOf(r)), q(emailOf(r.user_id)), q(plateOf(r.vehicle_id)), r.start_km, r.end_km == null ? '' : r.end_km,
+           r.distance_km == null ? '' : r.distance_km, q(tm(r.start_at)), q(tm(r.end_at)), q(r.start_comment), q(r.end_comment)].join(';')));
+        const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url; link.download = 'kilometraj-zilnic.csv';
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      });
+
+      $view.querySelectorAll('[data-kdel]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('Ștergi această înregistrare? Acțiunea nu poate fi anulată.')) return;
+        const { error: e } = await sb.from('daily_km').delete().eq('id', b.dataset.kdel);
+        if (e) return alert('Nu am putut șterge: ' + e.message);
+        refresh();
+      }));
+      $view.querySelectorAll('[data-kedit]').forEach((b) => b.addEventListener('click', () => {
+        const r = all.find((x) => x.id === b.dataset.kedit);
+        if (!r) return;
+        modalForm('Corectează kilometrajul', `
+          <p class="text-sm text-muted">${esc(emailOf(r.user_id))} · ${esc(plateOf(r.vehicle_id))} · ${fmtDate(r.work_date)}. Corecția rămâne în Audit.</p>
+          <div class="grid gap-4 sm:grid-cols-2">
+            ${fld('start_km', 'Km dimineață', r.start_km, 'number', 'min="0" inputmode="numeric"')}
+            ${fld('end_km', 'Km seară', r.end_km, 'number', 'min="0" inputmode="numeric"')}
+          </div>
+          ${fld('start_comment', 'Comentariu dimineața', r.start_comment)}
+          ${fld('end_comment', 'Comentariu seara', r.end_comment)}`,
+        async (form, fail, btn, close) => {
+          const s = Math.round(Number(form.start_km.value));
+          const eRaw = form.end_km.value;
+          const en = eRaw === '' ? null : Math.round(Number(eRaw));
+          if (!Number.isFinite(s) || s < 0) return fail('Kilometrajul de dimineață nu este valid.');
+          if (en != null && en < s) return fail('Kilometrajul de seară nu poate fi mai mic decât cel de dimineață.');
+          btn.disabled = true;
+          const patch = { start_km: s, end_km: en, start_comment: form.start_comment.value.trim() || null, end_comment: form.end_comment.value.trim() || null };
+          if (en != null && !r.end_at) patch.end_at = new Date().toISOString();
+          const { error: e } = await sb.from('daily_km').update(patch).eq('id', r.id);
+          if (e) return fail('Nu am putut salva: ' + e.message);
+          close(); refresh();
+        });
+      }));
+      applyPerms();
+    }
+
     // ----- Securitate (Authenticator) -----
     async function paintSecurity() {
       const head = '<h1 class="text-2xl font-semibold text-navy-900">Securitate</h1>';
@@ -1513,11 +1661,15 @@
       ];
       $view.innerHTML = `
         <h1 class="text-2xl font-semibold text-navy-900">Utilizatori</h1>
-        <p class="text-muted">Alege rolul fiecărui cont. Permisiunile sunt verificate și pe server.</p>
+        <p class="text-muted">Alege rolul fiecărui cont și vehiculul atribuit șoferilor. Permisiunile sunt verificate și pe server.</p>
         <div class="mt-5 bg-white rounded-2xl shadow-sm border border-slate-100">
           ${[...people].sort((x, y) => x.email.localeCompare(y.email)).map((p) => `
             <div class="flex flex-wrap items-center gap-3 px-4 py-3 border-t border-slate-100 first:border-0">
               <div class="min-w-0 flex-1 font-medium text-ink truncate">${esc(p.email)}${p.id === profile.id ? ' <span class="text-xs text-muted font-normal">(tu)</span>' : ''}</div>
+              ${p.role === 'employee' ? `<select data-uveh="${p.id}" class="field text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                <option value="">Fără vehicul atribuit</option>
+                ${vehicles.map((v) => `<option value="${v.id}" ${p.assigned_vehicle_id === v.id ? 'selected' : ''}>${esc(v.plate_number)}</option>`).join('')}
+              </select>` : ''}
               <select data-urole="${p.id}" ${editable(p) ? '' : 'disabled'} class="field text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white">
                 ${order.map((r) => `<option value="${r}" ${p.role === r ? 'selected' : ''} ${ADMIN_ROLES.includes(r) && !isSuper && p.role !== r ? 'disabled' : ''}>${ROLE_LABEL[r]}</option>`).join('')}
               </select>
@@ -1532,6 +1684,12 @@
         const { error: e } = await sb.from('users').update({ role: sel.value }).eq('id', sel.dataset.urole);
         if (e) alert('Nu am putut schimba rolul: ' + e.message);
         else { const p = people.find((x) => x.id === sel.dataset.urole); if (p) p.role = sel.value; }
+        paint();
+      }));
+      $view.querySelectorAll('[data-uveh]').forEach((sel) => sel.addEventListener('change', async () => {
+        const { error: e } = await sb.from('users').update({ assigned_vehicle_id: sel.value || null }).eq('id', sel.dataset.uveh);
+        if (e) alert('Nu am putut atribui vehiculul (rulează scriptul 008_daily_km.sql): ' + e.message);
+        else { const p = people.find((x) => x.id === sel.dataset.uveh); if (p) p.assigned_vehicle_id = sel.value || null; }
         paint();
       }));
     }

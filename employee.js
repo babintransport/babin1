@@ -26,12 +26,12 @@
   function mount({ sb, profile, root, onLogout }) {
     let view = 'home';
     let chatCleanup = null;
-    let tasks = [], vehicles = [], logs = [], defects = [], trips = [], myOpen = null, tripsError = '';
+    let tasks = [], vehicles = [], logs = [], defects = [], trips = [], myOpen = null, tripsError = '', assignedId = profile.assigned_vehicle_id || null;
     let loading = true, loadError = '', notice = '', lastVehicle = '';
 
     const icon = (id, cls) => (window.FleetUI ? window.FleetUI.svgIcon(id, cls) : '');
     const NAV = [
-      ['home', 'Acasă', 'dashboard'], ['trips', 'Curse', 'trips'], ['tasks', 'Task-uri', 'tasks'], ['fuel', 'Alimentări', 'fuel'],
+      ['home', 'Acasă', 'dashboard'], ['trips', 'Curse', 'trips'], ['km', 'Kilometraj', 'kmlog'], ['tasks', 'Task-uri', 'tasks'], ['fuel', 'Alimentări', 'fuel'],
       ['defects', 'Defecțiuni', 'defects'], ['checks', 'Verificare', 'checks'], ['docs', 'Documente', 'documents'],
       ['messages', 'Mesaje', 'messages'], ['chat', 'Chat', 'chat']
     ];
@@ -98,13 +98,14 @@
 
     async function load(spinner = true) {
       if (spinner) { loading = true; paint(); }
-      const [t, v, l, d, tr, oh] = await Promise.all([
+      const [t, v, l, d, tr, oh, au] = await Promise.all([
         sb.from('tasks').select('*').eq('assigned_to', profile.id).order('created_at', { ascending: false }),
         sb.from('vehicles').select('id, plate_number, model, current_km').order('plate_number'),
         sb.from('fuel_logs').select('*').eq('user_id', profile.id).order('created_at', { ascending: false }).limit(20),
         sb.from('defects').select('*').eq('reported_by', profile.id).order('created_at', { ascending: false }).limit(20),
         sb.from('trips').select('*').eq('driver_id', profile.id).order('scheduled_at', { ascending: true }),
-        sb.from('driver_history').select('*').eq('user_id', profile.id).is('end_time', null).order('start_time', { ascending: false }).limit(1)
+        sb.from('driver_history').select('*').eq('user_id', profile.id).is('end_time', null).order('start_time', { ascending: false }).limit(1),
+        sb.from('users').select('assigned_vehicle_id').eq('id', profile.id).maybeSingle()
       ]);
       loading = false;
       const err = t.error || v.error || l.error || d.error;
@@ -113,6 +114,7 @@
       tripsError = tr.error ? tr.error.message : '';
       trips = tr.error ? [] : (tr.data || []);
       myOpen = oh.error || !oh.data ? null : (oh.data[0] || null);
+      if (au && !au.error && au.data) assignedId = au.data.assigned_vehicle_id || null;
       paint();
     }
 
@@ -124,6 +126,7 @@
       if (loadError) { $view.innerHTML = `<p class="rounded-lg bg-red-50 text-signal-red px-3 py-2">${esc(loadError)}</p>`; return; }
       if (view === 'home') paintHome();
       else if (view === 'trips') paintTrips();
+      else if (view === 'km') paintKm();
       else if (view === 'checks') paintChecks();
       else if (view === 'docs') paintDocs();
       else if (view === 'tasks') paintTasks();
@@ -178,21 +181,20 @@
 
     // ---------- Tankbuch ----------
     function paintFuel() {
+      const assignedVeh = vehicles.find((v) => v.id === assignedId) || null;
       const plate = (id) => (vehicles.find((v) => v.id === id) || {}).plate_number || '–';
 
       $view.innerHTML = `
         <h1 class="text-2xl font-semibold text-navy-900">Alimentare nouă</h1>
         ${notice ? `<p class="mt-3 text-sm rounded-lg bg-green-50 text-signal-green px-3 py-2">${esc(notice)}</p>` : ''}
-        ${vehicles.length ? `
+        ${assignedVeh ? `
         <form id="fuelForm" class="mt-4 bg-white rounded-2xl shadow-sm border border-slate-100 p-4 space-y-4" novalidate>
-          <label class="block">
-            <span class="block text-sm font-medium mb-1">Vehicul</span>
-            <select name="vehicle" class="field w-full rounded-lg border border-slate-300 px-3 py-2.5 bg-white">
-              <option value="">Alege vehiculul</option>
-              ${vehicles.map((v) => `<option value="${v.id}" ${v.id === lastVehicle ? 'selected' : ''}>${esc(v.plate_number)}${v.model ? ' – ' + esc(v.model) : ''}</option>`).join('')}
-            </select>
+          <div>
+            <span class="block text-sm font-medium mb-1">Vehicul atribuit</span>
+            <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-medium text-navy-900">${esc(assignedVeh.plate_number)}${assignedVeh.model ? ' – ' + esc(assignedVeh.model) : ''}</div>
+            <input type="hidden" name="vehicle" value="${assignedVeh.id}">
             <span id="kmHint" class="block mt-1 text-sm text-slate-500"></span>
-          </label>
+          </div>
           <div class="grid grid-cols-2 gap-3">
             <label class="block col-span-2">
               <span class="block text-sm font-medium mb-1">Kilometraj la alimentare</span>
@@ -214,7 +216,7 @@
           </label>
           <p id="fuelErr" class="hidden text-sm rounded-lg bg-red-50 text-signal-red px-3 py-2" role="alert"></p>
           <button type="submit" class="w-full rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-medium py-3 disabled:opacity-60">Salvează alimentarea</button>
-        </form>` : '<p class="mt-4 rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">Nu există vehicule. Cere administratorului să le adauge.</p>'}
+        </form>` : '<p class="mt-4 rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">Nu ai un vehicul atribuit. Cere administratorului să ți-l atribuie.</p>'}
 
         <h2 class="mt-8 mb-3 font-semibold text-slate-600">Ultimele mele alimentări</h2>
         <div class="space-y-2">
@@ -391,7 +393,8 @@
         </div>
 
         <h2 class="mt-6 mb-3 font-semibold text-navy-900">Acțiuni rapide</h2>
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          ${action('km', 'kmlog', 'bg-green-50 text-signal-green', 'Kilometraj zilnic')}
           ${action('fuel', 'fuel', 'bg-blue-50 text-navy-800', 'Adaugă alimentare')}
           ${action('defects', 'defects', 'bg-amber-50 text-signal-yellow', 'Raportează defecțiune')}
           ${action('checks', 'checks', 'bg-green-50 text-signal-green', 'Verifică vehiculul')}
@@ -436,6 +439,135 @@
         if (error) return show('Nu am putut schimba parola: ' + error.message, false);
         form.pw.value = '';
         show('Parola a fost schimbată.', true);
+      });
+    }
+
+    // ---------- Kilometraj zilnic ----------
+    const todayBerlin = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    const dayLabel = (d) => new Date(d + 'T00:00:00').toLocaleDateString('ro-RO', { weekday: 'long', day: '2-digit', month: '2-digit' });
+    const hmOf = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+    async function paintKm() {
+      $view.innerHTML = '<p class="text-slate-500">Se încarcă…</p>';
+      const { data: rows, error } = await sb.from('daily_km').select('*').eq('user_id', profile.id).order('work_date', { ascending: false }).limit(60);
+      if (view !== 'km') return;
+      if (error) { $view.innerHTML = migrationNotice('Kilometraj zilnic', '008_daily_km.sql'); return; }
+      const veh = vehicles.find((v) => v.id === assignedId) || null;
+      const today = todayBerlin();
+      const list = rows || [];
+      const openRows = list.filter((r) => r.end_km == null);
+      const todayRow = list.find((r) => r.work_date === today);
+      const box = 'bg-white rounded-2xl shadow-sm border border-slate-100 p-4';
+      const lock = '<p class="mt-2 text-xs text-slate-500">După salvare, valorile nu mai pot fi modificate.</p>';
+
+      const vehCard = veh
+        ? `<div class="${box} flex items-center gap-3"><span class="w-11 h-11 rounded-full bg-blue-50 text-navy-800 flex items-center justify-center shrink-0">${icon('vehicles', 'w-5 h-5')}</span>
+             <div><div class="text-xs text-muted">Vehiculul tău atribuit</div><div class="text-lg font-semibold text-navy-900">${esc(veh.plate_number)}</div><div class="text-sm text-muted">${esc(veh.model || '')}</div></div></div>`
+        : `<p class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">Nu ai un vehicul atribuit. Cere administratorului să ți-l atribuie.</p>`;
+
+      const endForm = (r) => `
+        <form data-endform="${r.id}" class="${box} mt-4 space-y-3" novalidate>
+          <div>
+            <h2 class="font-semibold text-navy-900">Sfârșit de tură${r.work_date !== today ? ' · neînchisă din ' + dayLabel(r.work_date) : ''}</h2>
+            <p class="text-sm text-muted">Dimineața: <strong>${nf(r.start_km)} km</strong> (${hmOf(r.start_at)})${r.start_comment ? ' · ' + esc(r.start_comment) : ''}</p>
+          </div>
+          <label class="block"><span class="block text-sm font-medium mb-1">Kilometraj la sfârșitul turei</span>
+            <input name="km" type="number" min="${r.start_km}" inputmode="numeric" class="field w-full rounded-lg border border-slate-300 px-3 py-2.5"></label>
+          <p data-calc class="text-sm font-medium text-signal-green"></p>
+          <label class="block"><span class="block text-sm font-medium mb-1">Comentariu (opțional)</span>
+            <textarea name="comment" rows="2" maxlength="500" class="field w-full rounded-lg border border-slate-300 px-3 py-2.5"></textarea></label>
+          <p data-err class="hidden text-sm rounded-lg bg-red-50 text-signal-red px-3 py-2" role="alert"></p>
+          <button type="submit" class="w-full rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-medium py-3 disabled:opacity-60">Închide tura</button>
+          ${lock}
+        </form>`;
+
+      const startForm = `
+        <form id="startForm" class="${box} mt-4 space-y-3" novalidate>
+          <h2 class="font-semibold text-navy-900">Început de tură · ${dayLabel(today)}</h2>
+          <label class="block"><span class="block text-sm font-medium mb-1">Kilometraj dimineața</span>
+            <input name="km" type="number" min="0" inputmode="numeric" class="field w-full rounded-lg border border-slate-300 px-3 py-2.5"></label>
+          <label class="block"><span class="block text-sm font-medium mb-1">Comentariu (opțional)</span>
+            <textarea name="comment" rows="2" maxlength="500" class="field w-full rounded-lg border border-slate-300 px-3 py-2.5"></textarea></label>
+          <p id="startErr" class="hidden text-sm rounded-lg bg-red-50 text-signal-red px-3 py-2" role="alert"></p>
+          <button type="submit" class="w-full rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-medium py-3 disabled:opacity-60">Salvează începutul turei</button>
+          ${lock}
+        </form>`;
+
+      const doneCard = todayRow && todayRow.end_km != null ? `
+        <div class="${box} mt-4 border-l-4" style="border-left-color:#16834A">
+          <h2 class="font-semibold text-navy-900">Tura de azi este închisă</h2>
+          <p class="mt-1 text-sm text-ink">Dimineața <strong>${nf(todayRow.start_km)}</strong> km · Seara <strong>${nf(todayRow.end_km)}</strong> km</p>
+          <p class="text-2xl font-semibold text-signal-green mt-1">${nf(todayRow.distance_km)} km parcurși</p>
+        </div>` : '';
+
+      $view.innerHTML = `
+        <h1 class="text-2xl font-semibold text-navy-900">Kilometraj zilnic</h1>
+        <p class="text-muted">Dimineața introduci kilometrajul, seara îl închizi. Se calculează automat câți km ai parcurs.</p>
+        ${notice ? `<p class="mt-3 text-sm rounded-lg bg-green-50 text-signal-green px-3 py-2">${esc(notice)}</p>` : ''}
+        <div class="mt-4">${vehCard}</div>
+        ${veh ? openRows.map(endForm).join('') : ''}
+        ${veh && !todayRow ? startForm : ''}
+        ${doneCard}
+
+        <h2 class="mt-8 mb-3 font-semibold text-slate-600">Istoricul meu</h2>
+        <div class="space-y-2">
+          ${list.length ? list.map((r) => `
+            <div class="${box} text-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium text-navy-900 capitalize">${dayLabel(r.work_date)}</span>
+                <span class="${r.distance_km != null ? 'text-signal-green font-semibold' : 'text-signal-yellow font-medium'}">${r.distance_km != null ? nf(r.distance_km) + ' km' : 'Neînchisă'}</span>
+              </div>
+              <p class="text-slate-500">${esc(plateOf(r.vehicle_id))} · ${nf(r.start_km)} → ${r.end_km != null ? nf(r.end_km) : '…'} km</p>
+              ${r.start_comment || r.end_comment ? `<p class="text-slate-400 break-words">${esc([r.start_comment && 'Dim.: ' + r.start_comment, r.end_comment && 'Seara: ' + r.end_comment].filter(Boolean).join(' · '))}</p>` : ''}
+            </div>`).join('') : '<p class="text-sm text-slate-400">Nicio înregistrare încă.</p>'}
+        </div>`;
+
+      const fail = (el, m) => { el.textContent = m; el.classList.remove('hidden'); };
+
+      const sf = $view.querySelector('#startForm');
+      if (sf) sf.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const err = $view.querySelector('#startErr');
+        err.classList.add('hidden');
+        if (sf.km.value === '' || Number(sf.km.value) < 0) return fail(err, 'Introdu kilometrajul.');
+        const km = Math.round(Number(sf.km.value));
+        const cur = veh.current_km;
+        if (cur != null && (km < cur - 200 || km > cur + 3000) &&
+            !confirm(`Kilometrajul (${nf(km)}) diferă mult de ultimul cunoscut (${nf(cur)}). Ești sigur că este corect?`)) return;
+        if (!confirm(`Salvezi ${nf(km)} km ca început de tură? După salvare nu mai poate fi modificat.`)) return;
+        const btn = sf.querySelector('[type="submit"]');
+        btn.disabled = true;
+        const { error: insErr } = await sb.from('daily_km').insert({ vehicle_id: veh.id, start_km: km, start_comment: sf.comment.value.trim() || null });
+        btn.disabled = false;
+        if (insErr) return fail(err, insErr.code === '23505' ? 'Ai deja un început de tură pentru azi.' : 'Nu am putut salva: ' + insErr.message);
+        notice = 'Începutul turei a fost salvat. Drum bun!';
+        paintKm();
+      });
+
+      $view.querySelectorAll('[data-endform]').forEach((form) => {
+        const r = list.find((x) => x.id === form.dataset.endform);
+        const err = form.querySelector('[data-err]');
+        const calc = form.querySelector('[data-calc]');
+        form.km.addEventListener('input', () => {
+          const v = Number(form.km.value);
+          calc.textContent = form.km.value !== '' && v >= r.start_km ? `Ai parcurs ${nf(v - r.start_km)} km` : '';
+        });
+        form.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          err.classList.add('hidden');
+          if (form.km.value === '') return fail(err, 'Introdu kilometrajul de seară.');
+          const km = Math.round(Number(form.km.value));
+          if (km < r.start_km) return fail(err, `Kilometrajul de seară nu poate fi mai mic decât cel de dimineață (${nf(r.start_km)}).`);
+          if (km - r.start_km > 1500 && !confirm(`Ai parcurs ${nf(km - r.start_km)} km într-o zi. Ești sigur că este corect?`)) return;
+          if (!confirm(`Închizi tura cu ${nf(km)} km (${nf(km - r.start_km)} km parcurși)? După salvare nu mai poate fi modificat.`)) return;
+          const btn = form.querySelector('[type="submit"]');
+          btn.disabled = true;
+          const { error: upErr } = await sb.from('daily_km').update({ end_km: km, end_comment: form.comment.value.trim() || null }).eq('id', r.id);
+          btn.disabled = false;
+          if (upErr) return fail(err, 'Nu am putut salva: ' + upErr.message);
+          notice = `Tura a fost închisă: ${nf(km - r.start_km)} km parcurși.`;
+          paintKm();
+        });
       });
     }
 
