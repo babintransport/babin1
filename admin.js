@@ -123,6 +123,7 @@
     security: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0114 0M16 4.5a3.5 3.5 0 010 7M22 20a7 7 0 00-4-6"/>',
     audit: '<path d="M9 4h6a1 1 0 011 1v1H8V5a1 1 0 011-1z"/><path d="M8 6H6a2 2 0 00-2 2v11a2 2 0 002 2h12a2 2 0 002-2V8a2 2 0 00-2-2h-2M8 12h8M8 16h5"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     kmlog: '<path d="M4 18a8 8 0 1116 0"/><path d="M12 18l4-6"/>',
     euro: '<path d="M18 6a7 7 0 100 12M4 10h9M4 14h9"/>',
     finance: '<path d="M18 6a7 7 0 100 12M4 10h9M4 14h9"/>',
@@ -145,6 +146,7 @@
     ['defects', 'Defecțiuni', 'Defecțiuni'],
     ['fuel', 'Combustibil', 'Combustibil'],
     ['kmlog', 'Kilometraj zilnic', 'Km zilnic'],
+    ['shiftcal', 'Curse & Calendar', 'Calendar'],
     ['drivers', 'Istoric șoferi', 'Șoferi'],
     ['checks', 'Verificări vehicule', 'Verificări'],
     ['driverdocs', 'Documente șoferi', 'CMR'],
@@ -313,6 +315,7 @@
       else if (view === 'checks') paintChecks();
       else if (view === 'driverdocs') paintDriverDocs();
       else if (view === 'messages') chatCleanup = window.Messages.mount($view, { sb, profile });
+      else if (view === 'shiftcal') chatCleanup = window.ShiftCal.mountAdmin($view, { sb, profile });
       else chatCleanup = paintMap();
       applyPerms();
     }

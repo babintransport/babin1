@@ -31,7 +31,7 @@
 
     const icon = (id, cls) => (window.FleetUI ? window.FleetUI.svgIcon(id, cls) : '');
     const NAV = [
-      ['home', 'Acasă', 'dashboard'], ['trips', 'Curse', 'trips'], ['km', 'Kilometraj', 'kmlog'], ['tasks', 'Task-uri', 'tasks'], ['fuel', 'Alimentări', 'fuel'],
+      ['home', 'Acasă', 'dashboard'], ['trips', 'Curse', 'trips'], ['km', 'Kilometraj', 'kmlog'], ['shiftcal', 'Calendar', 'calendar'], ['tasks', 'Task-uri', 'tasks'], ['fuel', 'Alimentări', 'fuel'],
       ['defects', 'Defecțiuni', 'defects'], ['checks', 'Verificare', 'checks'], ['docs', 'Documente', 'documents'],
       ['messages', 'Mesaje', 'messages'], ['chat', 'Chat', 'chat']
     ];
@@ -132,6 +132,7 @@
       else if (view === 'tasks') paintTasks();
       else if (view === 'fuel') paintFuel();
       else if (view === 'defects') paintDefects();
+      else if (view === 'shiftcal') chatCleanup = window.ShiftCal.mountDriver($view, { sb, profile });
       else if (view === 'messages') chatCleanup = window.Messages.mount($view, { sb, profile });
       else chatCleanup = window.ChatView.mount($view, { sb, profile, isAdmin: false });
     }
@@ -393,7 +394,8 @@
         </div>
 
         <h2 class="mt-6 mb-3 font-semibold text-navy-900">Acțiuni rapide</h2>
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+          ${action('shiftcal', 'calendar', 'bg-blue-50 text-navy-800', 'Curse & Calendar')}
           ${action('km', 'kmlog', 'bg-green-50 text-signal-green', 'Kilometraj zilnic')}
           ${action('fuel', 'fuel', 'bg-blue-50 text-navy-800', 'Adaugă alimentare')}
           ${action('defects', 'defects', 'bg-amber-50 text-signal-yellow', 'Raportează defecțiune')}
