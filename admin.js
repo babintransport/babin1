@@ -774,7 +774,7 @@
             </div>
           </div>
           <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-slate-600">
-            <dt>Kilometraj</dt><dd>${v.current_km != null ? nf(v.current_km) + ' km' : '–'}</dd>
+            <dt>Kilometraj</dt><dd>${v.current_km != null ? nf(v.current_km) + ' km' : '–'}${v.km_source ? `<div class="text-xs text-slate-400 font-normal">${esc(v.km_source)}${v.km_updated_at ? ' · ' + new Date(v.km_updated_at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>` : ''}</dd>
             <dt>Anvelope</dt><dd>${esc(TIRE[v.tire_type] || '–')}</dd>
             <dt>Dispozitiv PAJ</dt><dd class="truncate">${esc(v.paj_device_id || '–')}</dd>
           </dl>
@@ -914,6 +914,7 @@
         if (!payload.plate_number) return fail('Completează numărul de înmatriculare.');
         if (payload.current_km != null && payload.last_oil_change_km != null && payload.last_oil_change_km > payload.current_km)
           return fail('Kilometrajul de la schimbul de ulei nu poate fi mai mare decât kilometrajul actual.');
+        if (v && 'km_source' in v && payload.current_km !== v.current_km) { payload.km_source = 'Manual · administrator'; payload.km_updated_at = new Date().toISOString(); }
 
         const btn = form.querySelector('[type="submit"]');
         btn.disabled = true;
@@ -1513,7 +1514,7 @@
                   <td class="px-3 py-2.5 whitespace-nowrap">${esc(plateOf(r.vehicle_id))}</td>
                   <td class="px-3 py-2.5 text-right">${nf(r.start_km)}</td>
                   <td class="px-3 py-2.5 text-right">${r.end_km != null ? nf(r.end_km) : '–'}</td>
-                  <td class="px-3 py-2.5 text-right font-semibold">${r.distance_km != null ? nf(r.distance_km) + ' km' : '<span class="text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-signal-yellow whitespace-nowrap">Neînchis</span>'}</td>
+                  <td class="px-3 py-2.5 text-right font-semibold">${r.distance_km != null ? nf(r.distance_km) + ' km' : '<span class="text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-signal-yellow whitespace-nowrap">Neînchis</span>'}${r.km_note ? `<div class="text-xs font-normal text-signal-yellow whitespace-normal min-w-[9rem] text-left">${esc(r.km_note)}</div>` : ''}</td>
                   <td class="px-3 py-2.5 whitespace-nowrap text-muted">${tm(r.start_at)}</td>
                   <td class="px-3 py-2.5 whitespace-nowrap text-muted">${tm(r.end_at)}</td>
                   <td class="px-3 py-2.5 text-muted min-w-[12rem]">${esc([r.start_comment && 'Dim.: ' + r.start_comment, r.end_comment && 'Seara: ' + r.end_comment].filter(Boolean).join(' · '))}</td>
@@ -1595,6 +1596,46 @@
       const verified = (data && data.totp) || [];
       const card = 'mt-5 bg-white rounded-2xl shadow-sm border border-slate-100 p-5';
 
+      const showPassword = () => {
+        $view.insertAdjacentHTML('beforeend', `
+          <section class="${card}">
+            <h2 class="font-semibold text-navy-900">Schimbă parola</h2>
+            <p class="mt-1 text-sm text-muted">Minimum 8 caractere; recomandat 12 sau mai multe, cu litere, cifre și simboluri.</p>
+            <form id="pwChange" class="mt-3 grid gap-3 max-w-sm" novalidate>
+              <input name="pw1" type="password" autocomplete="new-password" placeholder="Parola nouă" class="field rounded-lg border border-slate-300 px-3 py-2.5">
+              <input name="pw2" type="password" autocomplete="new-password" placeholder="Repetă parola nouă" class="field rounded-lg border border-slate-300 px-3 py-2.5">
+              <label class="flex items-center gap-2 text-sm text-ink"><input name="others" type="checkbox"> Deconectează-mă de pe celelalte dispozitive</label>
+              <p id="pwMsg" class="hidden text-sm"></p>
+              <button type="submit" class="rounded-lg bg-navy-900 hover:bg-navy-800 text-white px-4 py-2.5 disabled:opacity-60">Schimbă parola</button>
+            </form>
+          </section>`);
+        const f = $view.querySelector('#pwChange');
+        const msg = $view.querySelector('#pwMsg');
+        f.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const show = (t, ok) => { msg.textContent = t; msg.className = 'text-sm ' + (ok ? 'text-signal-green' : 'text-signal-red'); };
+          const p1 = f.pw1.value, p2 = f.pw2.value;
+          if (p1.length < 8) return show('Parola trebuie să aibă minimum 8 caractere.', false);
+          if (p1 !== p2) return show('Cele două parole nu coincid.', false);
+          const btn = f.querySelector('[type="submit"]');
+          btn.disabled = true;
+          const { error: pe } = await sb.auth.updateUser({ password: p1 });
+          btn.disabled = false;
+          if (pe) {
+            const m = (pe.message || '').toLowerCase();
+            return show(
+              m.includes('different') || m.includes('same') ? 'Parola nouă trebuie să fie diferită de cea veche.'
+              : m.includes('reauth') || m.includes('recent') ? 'Din motive de securitate, deconectează-te, autentifică-te din nou și încearcă iar.'
+              : m.includes('weak') || m.includes('short') || m.includes('least') ? 'Parola este prea slabă. Folosește minimum 8 caractere, cu litere și cifre.'
+              : 'Nu am putut schimba parola: ' + pe.message, false);
+          }
+          const others = f.others.checked;
+          if (others) await sb.auth.signOut({ scope: 'others' });
+          f.pw1.value = ''; f.pw2.value = '';
+          show('Parola a fost schimbată.' + (others ? ' Celelalte dispozitive au fost deconectate.' : ''), true);
+        });
+      };
+
       if (verified.length) {
         $view.innerHTML = head + `
           <section class="${card}">
@@ -1608,6 +1649,7 @@
           if (e) return alert('Nu am putut dezactiva: ' + e.message);
           paintSecurity();
         });
+        showPassword();
         return;
       }
 
@@ -1618,6 +1660,7 @@
           <button data-mfaon class="mt-4 rounded-lg bg-navy-900 hover:bg-navy-800 text-white px-4 py-2">Activează</button>
           <div id="mfaBox"></div>
         </section>`;
+      showPassword();
       $view.querySelector('[data-mfaon]').addEventListener('click', async (ev) => {
         ev.target.disabled = true;
         for (const f of (data && data.all) || []) if (f.status === 'unverified') await sb.auth.mfa.unenroll({ factorId: f.id });
@@ -1672,7 +1715,7 @@
         <div class="mt-5 bg-white rounded-2xl shadow-sm border border-slate-100">
           ${[...people].sort((x, y) => x.email.localeCompare(y.email)).map((p) => `
             <div class="flex flex-wrap items-center gap-3 px-4 py-3 border-t border-slate-100 first:border-0">
-              <div class="min-w-0 flex-1 font-medium text-ink truncate">${esc(p.email)}${p.id === profile.id ? ' <span class="text-xs text-muted font-normal">(tu)</span>' : ''}</div>
+              <div class="min-w-0 flex-1 font-medium text-ink truncate">${esc(p.email)}${p.id === profile.id ? ' <span class="text-xs text-muted font-normal">(tu)</span>' : ''}${p.is_blocked ? ' <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-red-50 text-signal-red">Blocat</span>' : ''}</div>
               ${p.role === 'employee' ? `<select data-uveh="${p.id}" class="field text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white">
                 <option value="">Fără vehicul atribuit</option>
                 ${vehicles.map((v) => `<option value="${v.id}" ${p.assigned_vehicle_id === v.id ? 'selected' : ''}>${esc(v.plate_number)}</option>`).join('')}
@@ -1680,6 +1723,10 @@
               <select data-urole="${p.id}" ${editable(p) ? '' : 'disabled'} class="field text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white">
                 ${order.map((r) => `<option value="${r}" ${p.role === r ? 'selected' : ''} ${ADMIN_ROLES.includes(r) && !isSuper && p.role !== r ? 'disabled' : ''}>${ROLE_LABEL[r]}</option>`).join('')}
               </select>
+              <div class="flex gap-2">
+                <button data-ublock="${p.id}" ${editable(p) ? '' : 'disabled'} class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 disabled:opacity-40">${p.is_blocked ? 'Deblochează' : 'Blochează'}</button>
+                <button data-udel="${p.id}" ${editable(p) ? '' : 'disabled'} class="text-sm px-3 py-1.5 rounded-lg border border-red-200 text-signal-red hover:bg-red-50 disabled:opacity-40">Șterge</button>
+              </div>
             </div>`).join('')}
         </div>
         <section class="mt-5 bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
@@ -1698,6 +1745,27 @@
         if (e) alert('Nu am putut atribui vehiculul (rulează scriptul 008_daily_km.sql): ' + e.message);
         else { const p = people.find((x) => x.id === sel.dataset.uveh); if (p) p.assigned_vehicle_id = sel.value || null; }
         paint();
+      }));
+      const needSql = (e) => (/function|does not exist|schema cache/i.test(e.message) ? '\n\nRulează scriptul 012_account_management.sql în Supabase.' : '');
+      $view.querySelectorAll('[data-ublock]').forEach((b) => b.addEventListener('click', async () => {
+        const p = people.find((x) => x.id === b.dataset.ublock);
+        if (!p) return;
+        const block = !p.is_blocked;
+        if (!confirm(block ? `Blochezi contul ${p.email}?\nNu se va mai putea autentifica și este deconectat de pe toate dispozitivele. Istoricul lui rămâne.` : `Deblochezi contul ${p.email}?`)) return;
+        const { error: e } = await sb.rpc('admin_set_user_blocked', { p_user: p.id, p_blocked: block });
+        if (e) return alert('Nu am putut ' + (block ? 'bloca' : 'debloca') + ' contul: ' + e.message + needSql(e));
+        p.is_blocked = block;
+        paint();
+      }));
+      $view.querySelectorAll('[data-udel]').forEach((b) => b.addEventListener('click', async () => {
+        const p = people.find((x) => x.id === b.dataset.udel);
+        if (!p) return;
+        const typed = prompt(`ȘTERGERE DEFINITIVĂ a contului ${p.email}.\nSe șterg și TOATE datele introduse de el (alimentări, defecțiuni, kilometraj, mesaje, documente). Nu se poate anula.\nDacă vrei doar să nu mai poată intra, folosește „Blochează”.\n\nScrie e-mailul contului ca să confirmi:`);
+        if (typed === null) return;
+        if (typed.trim().toLowerCase() !== p.email.toLowerCase()) return alert('E-mailul introdus nu corespunde. Nu s-a șters nimic.');
+        const { error: e } = await sb.rpc('admin_delete_user', { p_user: p.id });
+        if (e) return alert('Nu am putut șterge contul: ' + e.message + needSql(e));
+        reload();
       }));
     }
 

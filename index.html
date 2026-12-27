@@ -199,6 +199,7 @@
   function friendlyError(err) {
     const m = (err && err.message || '').toLowerCase();
     if (m.includes('invalid login')) return 'E-mail sau parolă incorecte.';
+    if (m.includes('banned')) return 'Contul tău este blocat. Contactează administratorul.';
     if (m.includes('rate limit') || m.includes('security purposes')) return 'Prea multe încercări. Așteaptă un minut și încearcă din nou.';
     if (m.includes('expired') || m.includes('invalid')) return 'Codul este greșit sau a expirat. Cere un cod nou.';
     if (m.includes('signups not allowed') || m.includes('not found')) return 'Acest cont nu există.';
@@ -355,6 +356,12 @@
       .select('*')
       .eq('id', user.id)
       .maybeSingle();
+
+    if (profile && profile.is_blocked) {
+      await sb.auth.signOut({ scope: 'local' });
+      showLogin();
+      return setError($('loginError'), 'Contul tău este blocat. Contactează administratorul.');
+    }
 
     if (error || !profile || ![...PORTAL_ROLES, 'employee'].includes(profile.role)) {
       console.error('Citire rol din tabelul users:', error, profile);
